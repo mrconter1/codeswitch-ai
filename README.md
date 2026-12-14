@@ -19,61 +19,52 @@ A sophisticated code-switching service that intelligently mixes languages in tex
 ### Prerequisites
 
 - Go 1.23+
-- Docker Desktop with Kubernetes enabled
+- Docker Desktop
 - Claude API key from Anthropic
 
-### Local Development
+### Local Development (Windows)
 
-1. Clone the repository:
+`scripts/setup.bat` does the whole local setup: it installs kubectl and minikube with winget if missing, starts minikube, builds the Docker image inside minikube, creates the `codeswitch` namespace and the API key secret, applies the manifests and waits for the pods.
+
 ```bash
 git clone https://github.com/mrconter1/codeswitch-ai.git
 cd codeswitch-ai
+scripts\setup.bat your-claude-api-key
 ```
 
-2. Create Kubernetes secret for Claude API:
+Then test it:
+
 ```bash
-kubectl create secret generic codeswitch-secrets \
-  --from-literal=claude-api-key=your-api-key-here
-```
-
-3. Build and deploy:
-```bash
-# Build Docker image
-docker build -t codeswitch-ai:latest .
-
-# Deploy to local Kubernetes
-kubectl apply -f k8s/local.yaml
-
-# Watch the logs
-kubectl logs -f deployment/codeswitch-ai
-```
-
-4. Test the service:
-```bash
+kubectl port-forward -n codeswitch service/gateway 8080:8080
 go run cmd/test/main.go -title="Albert_Einstein" -percent=50
 ```
+
+The RabbitMQ dashboard is available with `kubectl port-forward -n codeswitch service/rabbitmq-service 15672:15672` at http://localhost:15672.
 
 ## 🏗️ Architecture
 
 ### Components
 
 ```
-├── api/              
+├── api/                      # Request and response types
 ├── cmd/
-│   ├── main.go      
-│   └── test/        
-├── internal/
-│   ├── gateway/     
-│   ├── processor/   
-│   ├── frequency/   
-│   │   ├── fetcher/ # Raw frequency list management
-│   │   └── calc/    # Percentage calculations
-├── k8s/             
-└── pkg/
-    ├── cache/       
-    ├── claude/      
-    └── wordlist/    # Language frequency data
+│   ├── gateway/              # HTTP entry point, POST /codeswitch
+│   ├── processor/            # Paragraph workers that call Claude
+│   ├── frequency-calculator/ # Word frequency lists and percentages
+│   ├── result-collector/     # Assembles the processed article
+│   ├── main.go               # Earlier single-binary version
+│   └── test/                 # Test client
+├── internal/                 # gateway and processor logic
+├── pkg/
+│   ├── cache/                # Redis cache
+│   ├── claude/               # Claude API client
+│   ├── messagebroker/        # RabbitMQ
+│   └── ratelimit/            # Redis rate limiter
+├── k8s/                      # Kubernetes manifests (Redis, RabbitMQ, services)
+├── docs/architecture.mmd     # Mermaid architecture diagram
+└── scripts/setup.bat         # Local setup on minikube
 ```
+
 
 ## 📝 Process Flow & Pod Architecture
 
@@ -202,18 +193,11 @@ The cat var sovande på det table
 # Get dependencies
 go mod tidy
 
-# Build
-go build -o codeswitch-ai ./cmd/main.go
-```
-
-### Running Tests
-```bash
-go test ./...
-```
-
-### Local Development with Docker Compose
-```bash
-docker-compose up -d
+# Build the services (as in the Dockerfile)
+go build -o bin/gateway ./cmd/gateway/main.go
+go build -o bin/processor ./cmd/processor/main.go
+go build -o bin/frequency-calculator ./cmd/frequency-calculator/main.go
+go build -o bin/result-collector ./cmd/result-collector/main.go
 ```
 
 ## 📈 Future Improvements
